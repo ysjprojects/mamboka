@@ -76,6 +76,37 @@ export interface Piece {
   aboveSince: number;
 }
 
+/** A character of a saved run: where its centroid is, how it moves, and its contact/rim state. */
+export interface SavedPiece {
+  tier: number;
+  x: number;
+  y: number;
+  angle: number;
+  /** Velocity in world units per 60 Hz step (Matter's `Body.getVelocity`). */
+  vx: number;
+  vy: number;
+  /** Angular velocity in radians per step. */
+  spin: number;
+  touched: boolean;
+  aboveSince: number;
+}
+
+/** A run in progress as `MambokaEngine.snapshot()` captures it: enough to rebuild the world in a new page. */
+export interface RunState {
+  score: number;
+  held: number | null;
+  next: number;
+  heldX: number;
+  simTime: number;
+  /** Characters released from Poppy so far. */
+  drops: number;
+  /** Simulation times (ms) of the merges so far, oldest first. */
+  merges: number[];
+  /** The drop that has not landed yet: its index in `pieces` (-1 once it merged away) and when it fell. */
+  pending: {piece: number; at: number} | null;
+  pieces: SavedPiece[];
+}
+
 export type Phase = 'ready' | 'paused' | 'over';
 
 export interface EngineEvents {
@@ -108,6 +139,10 @@ export class MambokaEngine {
   simTime = 0;
   /** True while some landed character pokes above the rim (the game-over countdown is running). */
   warning = false;
+  /** Characters released from Poppy this run. */
+  drops = 0;
+  /** Simulation time (ms) of every merge this run, oldest first; two Mambos cancelling out count as one. */
+  readonly mergeTimes: number[] = [];
 
   private accumulator = 0;
   private readonly mergeQueue: Array<[Body, Body]> = [];
@@ -115,7 +150,8 @@ export class MambokaEngine {
   private readonly listeners = new Map<keyof EngineEvents, Set<Listener<keyof EngineEvents>>>();
   private readonly collisionHandler: (event: IEventCollision<Engine>) => void;
 
-  constructor(shapes: TierShape[], best: number) {
+  /** With `run`, picks up that saved run, paused; without it, a new run starts. */
+  constructor(shapes: TierShape[], best: number, run: RunState | null = null) {
     this.best = best;
     this.geometry = shapes.map((shape, tier) => buildGeometry(shape, tier));
     const tallest = Math.max(...this.geometry.slice(0, DROPPABLE_TIERS).map(g => g.maxY - g.minY));
@@ -148,8 +184,12 @@ export class MambokaEngine {
     Events.on(this.engine, 'collisionStart', this.collisionHandler);
     Events.on(this.engine, 'collisionActive', this.collisionHandler);
 
-    this.next = this.randomTier();
-    this.rollHeld();
+    if (run) {
+      this.restore(run);
+    } else {
+      this.next = this.randomTier();
+      this.rollHeld();
+    }
   }
 
   on<K extends keyof EngineEvents>(event: K, listener: Listener<K>): () => void {
@@ -176,6 +216,8 @@ export class MambokaEngine {
     this.pendingUnlock = null;
     this.score = 0;
     this.simTime = 0;
+    this.drops = 0;
+    this.mergeTimes.length = 0;
     this.accumulator = 0;
     this.warning = false;
     this.heldX = BOX_LEFT + BOX_W / 2;
@@ -232,6 +274,7 @@ export class MambokaEngine {
       0,
     );
     this.held = null;
+    this.drops++;
     this.pendingUnlock = {pieceId: piece.id, at: this.simTime};
     this.emit('drop', {tier});
     this.emit('hold', {held: null, next: this.next});
@@ -251,6 +294,66 @@ export class MambokaEngine {
       this.afterStep();
       if (this.phase !== 'ready') break;
     }
+  }
+
+  /** The run so far, for a later `new MambokaEngine(…, run)`; null once it is over or while nothing has been dropped. */
+  snapshot(): RunState | null {
+    if (this.phase === 'over' || this.drops === 0) return null;
+    const pieces: SavedPiece[] = [];
+    let pending = -1;
+    for (const {id, tier, body, touched, aboveSince} of this.pieces.values()) {
+      if (id === this.pendingUnlock?.pieceId) pending = pieces.length;
+      const velocity = Body.getVelocity(body);
+      pieces.push({
+        tier,
+        x: body.position.x,
+        y: body.position.y,
+        angle: body.angle,
+        vx: velocity.x,
+        vy: velocity.y,
+        spin: Body.getAngularVelocity(body),
+        touched,
+        aboveSince,
+      });
+    }
+    return {
+      score: this.score,
+      held: this.held,
+      next: this.next,
+      heldX: this.heldX,
+      simTime: this.simTime,
+      drops: this.drops,
+      merges: this.mergeTimes.slice(),
+      pending: this.pendingUnlock && {piece: pending, at: this.pendingUnlock.at},
+      pieces,
+    };
+  }
+
+  /**
+   * Rebuilds a run captured by `snapshot()`. Matter's contact cache (the impulses it carries over
+   * from step to step) is not part of it, so on resume a resting pile settles by a fraction of a
+   * world unit; a character held only by friction can slip a few.
+   */
+  private restore(run: RunState): void {
+    const ids = run.pieces.map(p => {
+      const piece = this.spawn(p.tier, p.x, p.y, p.touched, p.angle);
+      Body.setVelocity(piece.body, {x: p.vx, y: p.vy});
+      Body.setAngularVelocity(piece.body, p.spin);
+      piece.aboveSince = p.aboveSince;
+      return piece.id;
+    });
+    this.score = run.score;
+    this.best = Math.max(this.best, run.score);
+    this.held = run.held;
+    this.next = run.next;
+    this.heldX = this.clampX(run.heldX, run.held ?? run.next);
+    this.simTime = run.simTime;
+    this.drops = run.drops;
+    this.mergeTimes.push(...run.merges);
+    // Body ids start at 0, so -1 stands for a drop that merged away (which counts as landed).
+    this.pendingUnlock = run.pending && {pieceId: ids[run.pending.piece] ?? -1, at: run.pending.at};
+    this.warning = run.pieces.some(p => p.aboveSince >= 0);
+    this.phase = 'paused';
   }
 
   private onCollision(event: IEventCollision<Engine>): void {
@@ -299,6 +402,7 @@ export class MambokaEngine {
       );
       this.remove(a);
       this.remove(b);
+      this.mergeTimes.push(Math.floor(this.simTime));
       if (tier === LAST_TIER) {
         this.addScore(MAMBO_CANCEL_POINTS);
         this.emit('merge', {tier, x, y, points: MAMBO_CANCEL_POINTS, piece: null});

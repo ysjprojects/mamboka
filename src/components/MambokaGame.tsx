@@ -11,7 +11,7 @@ import {
 } from 'react';
 
 import {Sfx} from '@/game/audio';
-import {type Phase, MambokaEngine} from '@/game/engine';
+import {type Phase, type RunState, MambokaEngine} from '@/game/engine';
 import {
   type ActiveGroup,
   type GroupMeta,
@@ -34,7 +34,9 @@ import {
 } from '@/game/leaderboard';
 import {Renderer} from '@/game/renderer';
 import {DROPPABLE_TIERS, MAMBO_CANCEL_POINTS, TIERS} from '@/game/roster';
+import {type SavedRun, readRun, saveRun} from '@/game/run';
 import {type TierShape, loadShapes} from '@/game/shapes';
+import {type RunStats, runStats} from '@/game/stats';
 
 import {GroupsModal} from './Groups';
 import {
@@ -49,9 +51,11 @@ import {
   RoundButton,
   ScorePill,
   SoundIcon,
+  StatsIcon,
   TrophyIcon,
 } from './hud';
 import {LeaderboardCard, LeaderboardModal, NameField} from './Leaderboard';
+import {StatsModal, StatsTiles} from './Stats';
 
 const BEST_KEY = 'mamboka.best';
 /** Keyboard aiming speed, world units per ms. */
@@ -66,9 +70,11 @@ const readBest = (): number => {
 interface Active {
   group: ActiveGroup;
   shapes: TierShape[];
+  /** A saved run to pick up (paused), or null to start a new one. */
+  run: RunState | null;
 }
 
-type Modal = 'help' | 'groups' | 'leaderboard' | null;
+type Modal = 'help' | 'groups' | 'leaderboard' | 'stats' | null;
 
 interface MambokaGameProps {
   /** CSS font-family of the display font (also used for canvas text). */
@@ -107,6 +113,8 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
   const [playerName, setPlayerName] = useState('');
   const [lastEntryId, setLastEntryId] = useState<string | null>(null);
   const [debug, setDebug] = useState(false);
+  /** Stats of the run, taken when the Stats modal opens and at game over. */
+  const [stats, setStats] = useState<RunStats | null>(null);
 
   // The 'over' handler is bound once per engine; it reads the current name and group from refs.
   const playerNameRef = useRef('');
@@ -116,8 +124,11 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
   /* ------------------------------------------------------------ character groups */
 
   const activationRef = useRef(0);
-  /** Loads a group (falling back to the original cast) and traces its silhouettes; a new engine follows. */
-  const activate = useCallback(async (id: string) => {
+  /**
+   * Loads a group (falling back to the original cast) and traces its silhouettes; a new engine
+   * follows. It picks up `saved` when that run was played with the group that ends up active.
+   */
+  const activate = useCallback(async (id: string, saved: SavedRun | null = null) => {
     const token = ++activationRef.current;
     setLoading(true);
     setLoadError(null);
@@ -137,7 +148,7 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
       saveSelectedGroupId(group.id);
       setLastEntryId(null);
       setOverCard(false);
-      setActive({group, shapes});
+      setActive({group, shapes, run: saved?.group === group.id ? saved.state : null});
     } catch (err) {
       group?.release();
       if (token === activationRef.current) setLoadError(err instanceof Error ? err.message : String(err));
@@ -154,7 +165,8 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
     listGroups()
       .then(setCustomGroups)
       .catch((err: unknown) => console.warn('Mamboka: custom groups unavailable', err));
-    void activate(readSelectedGroupId());
+    // A launch picks up the saved run, and iOS relaunches a home-screen app it threw away in the background.
+    void activate(readSelectedGroupId(), readRun());
   }, [activate]);
 
   const refreshGroups = useCallback(async () => setCustomGroups(await listGroups()), []);
@@ -167,18 +179,14 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
     const canvas = canvasRef.current;
     const stage = stageRef.current;
     if (!active || !canvas || !stage) return;
-    const {group, shapes} = active;
+    const {group, shapes, run} = active;
 
     // Only the original cast has voice lines; uploads keep the synthesised pops and jingles.
     const sfx = new Sfx(group.voices);
     sfxRef.current = sfx;
     setMuted(sfx.muted);
 
-    const storedBest = readBest();
-    setBest(storedBest);
-    setScore(0);
-
-    const engine = new MambokaEngine(shapes, storedBest);
+    const engine = new MambokaEngine(shapes, readBest(), run);
     const colors = group.isDefault ? TIERS.map(t => t.color) : shapes.map(s => s.tint);
     const renderer = new Renderer(canvas, shapes, engine, fontFamily, colors);
     engineRef.current = engine;
@@ -186,8 +194,24 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
     if (process.env.NODE_ENV !== 'production') {
       (window as unknown as {__mamboka?: MambokaEngine}).__mamboka = engine;
     }
+    setScore(engine.score);
+    setBest(engine.best);
     setNext(engine.next);
     setPhase(engine.phase);
+
+    // iOS throws a backgrounded home-screen app away and starts it afresh on the next launch, so the
+    // run is saved whenever the page is hidden and each time a new character appears: a page killed
+    // without warning loses one drop at most. A new or finished run removes the saved one.
+    const save = () => saveRun(group.id, engine.snapshot());
+    save();
+    // Hidden: pause so the physics does not run away, and save, as this page may never be shown again.
+    const onVisibility = () => {
+      if (!document.hidden) return;
+      engine.pause();
+      save();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', save);
 
     const offs = [
       engine.on('score', e => {
@@ -195,7 +219,10 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
         setBest(e.best);
         localStorage.setItem(BEST_KEY, String(e.best));
       }),
-      engine.on('hold', e => setNext(e.next)),
+      engine.on('hold', e => {
+        setNext(e.next);
+        if (e.held !== null) save();
+      }),
       engine.on('phase', e => setPhase(e.phase)),
       engine.on('drop', () => sfx.drop()),
       engine.on('land', e => sfx.land(e.tier)),
@@ -211,6 +238,8 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
         }
       }),
       engine.on('over', e => {
+        save(); // removes it: a finished run is not picked up again
+        setStats(runStats(engine.mergeTimes, engine.drops, engine.simTime));
         sfx.gameOver();
         if (e.score > 0) {
           const entry = recordScore(playerNameRef.current, e.score, group.title);
@@ -256,6 +285,8 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
     return () => {
       cancelAnimationFrame(raf);
       observer.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', save);
       offs.forEach(off => off());
       sfx.stopVoices();
       engine.destroy();
@@ -290,6 +321,8 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
   }, []);
 
   const resume = useCallback(() => {
+    // After a launch that picked up a saved run, this is the first tap: unlock like the other buttons.
+    sfxRef.current?.unlock();
     sfxRef.current?.click();
     engineRef.current?.resume();
     setModal(null);
@@ -308,6 +341,11 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
   const openHelp = useCallback(() => openModal('help'), [openModal]);
   const openGroups = useCallback(() => openModal('groups'), [openModal]);
   const openLeaderboard = useCallback(() => openModal('leaderboard'), [openModal]);
+  const openStats = useCallback(() => {
+    const engine = engineRef.current;
+    if (engine) setStats(runStats(engine.mergeTimes, engine.drops, engine.simTime));
+    openModal('stats');
+  }, [openModal]);
 
   const closeModal = useCallback(() => {
     sfxRef.current?.click();
@@ -468,15 +506,6 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
     if (rendererRef.current) rendererRef.current.debug = debug;
   }, [debug, active]);
 
-  // Pause when the tab is hidden so the physics does not run away.
-  useEffect(() => {
-    const onVisibility = () => {
-      if (document.hidden) engineRef.current?.pause();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, []);
-
   /* ------------------------------------------------------------ render */
 
   const rootStyle = useMemo(() => ({fontFamily}), [fontFamily]);
@@ -583,6 +612,9 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
           <RoundButton label="Leaderboard" onClick={openLeaderboard}>
             <TrophyIcon />
           </RoundButton>
+          <RoundButton label="Stats" onClick={openStats}>
+            <StatsIcon />
+          </RoundButton>
           <RoundButton label="How to play" onClick={openHelp}>
             <span className="text-xl font-bold">?</span>
           </RoundButton>
@@ -608,6 +640,9 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
               <button className="mk-pill mk-pill-secondary py-2 text-lg" onClick={openLeaderboard} type="button">
                 Leaderboard
               </button>
+              <button className="mk-pill mk-pill-secondary py-2 text-lg" onClick={openStats} type="button">
+                Stats
+              </button>
               <button className="mk-pill mk-pill-secondary py-2 text-lg" onClick={openHelp} type="button">
                 How to play
               </button>
@@ -620,6 +655,7 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
       )}
       {modal === 'help' && <HelpCard names={names} onClose={closeModal} sources={sources} />}
       {modal === 'leaderboard' && <LeaderboardModal entries={board} highlightId={lastEntryId} onClose={closeModal} />}
+      {modal === 'stats' && stats && <StatsModal onClose={closeModal} stats={stats} />}
       {modal === 'groups' && (
         <GroupsModal
           activeId={group?.id ?? DEFAULT_GROUP_ID}
@@ -642,9 +678,11 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
           onLeaderboard={openLeaderboard}
           onName={changeName}
           onRestart={restart}
+          onStats={openStats}
           playerName={playerName}
           score={score}
           sources={sources}
+          stats={stats}
         />
       )}
     </div>
@@ -695,13 +733,15 @@ const HelpCard: FC<{sources: readonly string[]; names: readonly string[]; onClos
               </li>
               <li>The characters stack by their real silhouettes, not boxes, so they nestle into each other.</li>
               <li>If a character settles above the rim of the box, it is game over.</li>
+              <li>Leave in the middle of a run and it comes back paused, right where it was, next time.</li>
               <li>
                 Touch: drag Poppy and release, or tap where you want to drop. Keyboard: ← → aim, space drops, P pauses,
                 R restarts.
               </li>
               <li>
                 <b>Characters</b> lets you upload your own eleven (smallest → biggest) and save them as a group;
-                <b> Leaderboard</b> keeps named scores on this device. On phones both are in the pause menu.
+                <b> Leaderboard</b> keeps named scores on this device; <b>Stats</b> charts this run's merges per minute
+                and its momentum. On phones all three are in the pause menu.
               </li>
               {!standalone && (
                 <li>
@@ -737,6 +777,8 @@ const GameOverCard: FC<{
   onHelp: () => void;
   onGroups: () => void;
   onLeaderboard: () => void;
+  stats: RunStats | null;
+  onStats: () => void;
 }> = memo(
   ({
     score,
@@ -751,6 +793,8 @@ const GameOverCard: FC<{
     onHelp,
     onGroups,
     onLeaderboard,
+    stats,
+    onStats,
   }) => {
     const rank = lastEntryId ? board.findIndex(e => e.id === lastEntryId) + 1 : 0;
     const isBest = score > 0 && score >= best;
@@ -771,6 +815,14 @@ const GameOverCard: FC<{
                 <NameField onChange={onName} value={playerName} />
                 <button className="mk-best text-sm hover:underline" onClick={onLeaderboard} type="button">
                   Ranked <b>#{rank}</b> on this device — see the leaderboard
+                </button>
+              </>
+            )}
+            {stats && (
+              <>
+                <StatsTiles dense stats={stats} />
+                <button className="mk-best text-sm hover:underline" onClick={onStats} type="button">
+                  Merges per minute and momentum — see the run stats
                 </button>
               </>
             )}

@@ -166,6 +166,17 @@ export const TrophyIcon: FC = memo(() => (
 ));
 TrophyIcon.displayName = 'TrophyIcon';
 
+export const StatsIcon: FC = memo(() => (
+  <svg {...STROKE} height="18" width="18">
+    <path d="M4 20h16" />
+    <path d="M7 16v-3" />
+    <path d="M12 16V9" />
+    <path d="M17 16v-5" />
+    <path d="M5 9l5-4 4 3 5-4" />
+  </svg>
+));
+StatsIcon.displayName = 'StatsIcon';
+
 export const GroupsIcon: FC = memo(() => (
   <svg {...STROKE} height="18" width="18">
     <circle cx="8" cy="8" r="3" />
