@@ -6,12 +6,17 @@ export const BUBBLE_SIZES = {
   lg: 'h-40 w-40 shrink-0 lg:h-44 lg:w-44 [@media(max-height:620px)]:h-32 [@media(max-height:620px)]:w-32',
 } as const;
 
+const ROUND_SIZES = {
+  md: 'h-12 w-12',
+  sm: 'h-10 w-10',
+} as const;
+
 /** Phone HUD score panel: the score with the best underneath, in one pill that grows with the row. */
 export const ScorePill: FC<{score: number; best: number}> = memo(({score, best}) => (
   <div className="mk-bubble mk-bubble-wide h-16 min-w-[7rem] max-w-[13rem] flex-1 px-4">
-    <span className="mk-label text-[10px] leading-none">SCORE</span>
-    <span className="mk-digits mt-0.5 text-2xl">{score}</span>
-    <span className="mk-best mt-1 text-[10px] uppercase leading-none tracking-wider">Best {best}</span>
+    <span className="mk-caption leading-none">Score</span>
+    <span className="mk-digits mt-1 text-2xl">{score}</span>
+    <span className="mk-best mt-1.5 text-[10px] uppercase leading-none tracking-wider">Best {best}</span>
   </div>
 ));
 ScorePill.displayName = 'ScorePill';
@@ -22,7 +27,7 @@ export const NextBubble: FC<{tier: number; src: string; name: string; size: keyo
     const style = useMemo(() => ({transform: `scale(${0.75 + 0.06 * tier})`}), [tier]);
     return (
       <div className={classNames('mk-bubble', BUBBLE_SIZES[size])}>
-        <span className={classNames('mk-label leading-none', large ? 'text-lg' : 'text-[10px]')}>Next</span>
+        <span className={large ? 'mk-label text-lg leading-none' : 'mk-caption leading-none'}>Next</span>
         {src && (
           <img
             alt={name}
@@ -37,13 +42,21 @@ export const NextBubble: FC<{tier: number; src: string; name: string; size: keyo
   },
 );
 
-export const RoundButton: FC<{label: string; onClick: () => void; children: ReactNode}> = memo(
-  ({label, onClick, children}) => (
-    <button aria-label={label} className="mk-round h-12 w-12 shrink-0" onClick={onClick} title={label} type="button">
-      {children}
-    </button>
-  ),
-);
+export const RoundButton: FC<{
+  label: string;
+  onClick: () => void;
+  size?: keyof typeof ROUND_SIZES;
+  children: ReactNode;
+}> = memo(({label, onClick, size = 'md', children}) => (
+  <button
+    aria-label={label}
+    className={classNames('mk-round shrink-0', ROUND_SIZES[size])}
+    onClick={onClick}
+    title={label}
+    type="button">
+    {children}
+  </button>
+));
 RoundButton.displayName = 'RoundButton';
 
 export const Overlay: FC<{children: ReactNode}> = memo(({children}) => (
@@ -79,7 +92,7 @@ export const EvolutionRing: FC<{size: number; sources: readonly string[]; names:
     return (
       <div className="relative" style={style}>
         <div className="mk-ring absolute inset-[18%]" />
-        <span className="mk-label absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center text-[10px] leading-tight">
+        <span className="mk-caption absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center leading-[1.3] text-[#4f6a28]">
           Circle of
           <br />
           Evolution

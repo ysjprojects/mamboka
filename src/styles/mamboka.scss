@@ -47,6 +47,14 @@
     }
   }
 
+  /* Keyboard focus: a gold ring outside the control, so it stacks with the buttons' own shadows. */
+  :where(button, a, [tabindex]):focus-visible {
+    outline: 3px solid rgba(247, 163, 64, 0.9);
+    outline-offset: 2px;
+  }
+
+  /* Translucent glass bubble: a soft, feathered highlight at the top left (no hard-edged spot), a
+   * thin bright rim and a warm shade along the bottom. */
   .mk-bubble {
     position: relative;
     display: flex;
@@ -54,20 +62,20 @@
     align-items: center;
     justify-content: center;
     border-radius: 9999px;
-    background: radial-gradient(circle at 32% 26%, rgba(255, 255, 255, 0.9) 0 16%, rgba(255, 255, 255, 0) 24%),
-      radial-gradient(circle at 50% 50%, rgba(255, 244, 222, 0.55) 0 60%, rgba(249, 221, 176, 0.7) 100%);
-    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.45), inset 0 -6px 12px rgba(201, 122, 44, 0.18),
-      0 6px 14px rgba(90, 50, 10, 0.16);
+    background: radial-gradient(ellipse 60% 45% at 32% 22%, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0) 100%),
+      radial-gradient(circle at 50% 50%, rgba(255, 246, 228, 0.6) 0 55%, rgba(249, 221, 176, 0.75) 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 0 0 1.5px rgba(255, 255, 255, 0.4),
+      inset 0 -8px 14px rgba(201, 122, 44, 0.14), 0 8px 18px rgba(90, 50, 10, 0.14);
   }
 
-  /* Pill-shaped bubble (phone score panel): the sheen is a fixed spot instead of scaling with the width. */
+  /* Pill-shaped bubble (phone score panel): the highlight is a fixed size instead of scaling with the width. */
   .mk-bubble-wide {
     background: radial-gradient(
-        circle at 1.5rem 1.1rem,
-        rgba(255, 255, 255, 0.9) 0 0.45rem,
-        rgba(255, 255, 255, 0) 0.8rem
+        ellipse 4.5rem 1.6rem at 2.25rem 0.9rem,
+        rgba(255, 255, 255, 0.7),
+        rgba(255, 255, 255, 0) 100%
       ),
-      radial-gradient(ellipse at 50% 50%, rgba(255, 244, 222, 0.55) 0 60%, rgba(249, 221, 176, 0.7) 100%);
+      radial-gradient(ellipse at 50% 50%, rgba(255, 246, 228, 0.6) 0 55%, rgba(249, 221, 176, 0.75) 100%);
   }
 
   .mk-label {
@@ -75,6 +83,14 @@
     letter-spacing: 0.02em;
     text-shadow: -1px -1px 0 var(--mk-label-stroke), 1px -1px 0 var(--mk-label-stroke),
       -1px 1px 0 var(--mk-label-stroke), 1px 1px 0 var(--mk-label-stroke), 0 2px 0 var(--mk-label-stroke);
+  }
+
+  /* Small caption (SCORE, NEXT, ring title): solid small caps; the outlined style above smears below ~16px.
+   * No line-height here, so a usage's `leading-*` utility applies. */
+  .mk-caption {
+    font-size: 0.625rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
   }
 
   .mk-digits {
@@ -96,14 +112,59 @@
     justify-content: center;
     border-radius: 9999px;
     color: var(--mk-text);
-    background: linear-gradient(180deg, #fff3d4 0%, #f7dfae 100%);
-    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.6), 0 4px 0 #d8b077, 0 8px 14px rgba(90, 50, 10, 0.18);
-    transition: transform 80ms ease, box-shadow 80ms ease;
+    background: linear-gradient(180deg, #fff6df 0%, #f9e3b6 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 1.5px rgba(255, 255, 255, 0.5), 0 2px 0 #d8b077,
+      0 6px 12px rgba(90, 50, 10, 0.16);
+    transition: transform 80ms ease, box-shadow 80ms ease, filter 120ms ease;
+
+    @media (hover: hover) {
+      &:hover {
+        filter: brightness(1.04);
+      }
+    }
 
     &:active {
-      transform: translateY(3px);
-      box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.6), 0 1px 0 #d8b077, 0 4px 8px rgba(90, 50, 10, 0.18);
+      transform: translateY(2px);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 1.5px rgba(255, 255, 255, 0.5), 0 0 0 #d8b077,
+        0 3px 6px rgba(90, 50, 10, 0.16);
     }
+  }
+
+  /* Small translucent tag over the wood (the group in play on the landscape HUD). */
+  .mk-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    border-radius: 9999px;
+    padding: 0.3rem 0.8rem;
+    background: rgba(255, 246, 228, 0.72);
+    color: var(--mk-text);
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1;
+    box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.6), 0 2px 6px rgba(90, 50, 10, 0.12);
+    transition: background 120ms ease;
+
+    @media (hover: hover) {
+      &:hover {
+        background: rgba(255, 250, 240, 0.92);
+      }
+    }
+  }
+
+  /* Key cap in the keyboard hints. */
+  .mk-kbd {
+    display: inline-block;
+    min-width: 1.25rem;
+    padding: 0 0.3rem;
+    border-radius: 0.375rem;
+    background: rgba(255, 255, 255, 0.75);
+    color: var(--mk-text);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    line-height: 1.2rem;
+    text-align: center;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.7), 0 1.5px 0 rgba(140, 90, 40, 0.35);
   }
 
   .mk-card {
@@ -120,24 +181,51 @@
   }
 
   .mk-pill {
-    border-radius: 9999px;
-    color: #fff;
-    font-weight: 700;
-    text-shadow: 0 1px 0 rgba(0, 0, 0, 0.18);
-    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.35), 0 4px 0 rgba(0, 0, 0, 0.12);
-    transition: transform 80ms ease;
+    --mk-pill-lip: rgba(0, 0, 0, 0.12);
 
-    &:active {
-      transform: translateY(2px);
+    border-radius: 9999px;
+    font-weight: 700;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 2px 0 var(--mk-pill-lip), 0 4px 10px rgba(90, 50, 10, 0.12);
+    transition: transform 80ms ease, box-shadow 80ms ease, filter 120ms ease;
+
+    @media (hover: hover) {
+      &:hover:not(:disabled) {
+        filter: brightness(1.03);
+      }
+    }
+
+    &:active:not(:disabled) {
+      transform: translateY(1px);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 1px 0 var(--mk-pill-lip), 0 2px 5px rgba(90, 50, 10, 0.12);
+    }
+
+    &:disabled {
+      opacity: 0.55;
+      cursor: default;
     }
   }
 
   .mk-pill-primary {
-    background: linear-gradient(180deg, #ffc61e 0%, #ffb000 100%);
+    --mk-pill-lip: #d99500;
+
+    background: linear-gradient(180deg, #ffc93d 0%, #ffb000 100%);
+    color: #fff;
+    text-shadow: 0 1px 0 rgba(140, 80, 0, 0.3);
   }
 
+  /* Cream instead of grey: the same family as the cards, with a thin border and brown text. */
   .mk-pill-secondary {
-    background: linear-gradient(180deg, #cfcfcf 0%, #b9b9b9 100%);
+    --mk-pill-lip: #e2c391;
+
+    background: linear-gradient(180deg, #fffdf7 0%, #fff0d2 100%);
+    color: var(--mk-text);
+    box-shadow: inset 0 0 0 1.5px rgba(217, 166, 106, 0.55), 0 2px 0 var(--mk-pill-lip),
+      0 4px 10px rgba(90, 50, 10, 0.1);
+
+    &:active:not(:disabled) {
+      box-shadow: inset 0 0 0 1.5px rgba(217, 166, 106, 0.55), 0 1px 0 var(--mk-pill-lip),
+        0 2px 5px rgba(90, 50, 10, 0.1);
+    }
   }
 
   .mk-ring {

@@ -310,7 +310,7 @@ export const GroupsModal: FC<GroupsModalProps> = memo(
                   Cancel
                 </button>
                 <button
-                  className="mk-pill mk-pill-primary px-8 py-1.5 text-base disabled:opacity-50"
+                  className="mk-pill mk-pill-primary px-8 py-1.5 text-base"
                   disabled={!ready || busy}
                   onClick={save}
                   type="button">
@@ -339,6 +339,7 @@ const GroupRow: FC<{
   const play = useCallback(() => onPlay(id), [onPlay, id]);
   const edit = useCallback(() => onEdit?.(id), [onEdit, id]);
   const del = useCallback(() => onDelete?.(id), [onDelete, id]);
+  const hasActions = !active || onEdit !== undefined || onDelete !== undefined;
   return (
     <li
       className={classNames(
@@ -348,7 +349,11 @@ const GroupRow: FC<{
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="truncate text-base font-bold">{title}</span>
-          {active && <span className="mk-banner rounded-full px-2 py-0.5 text-[10px]">playing</span>}
+          {active && (
+            <span className="mk-caption rounded-full bg-[#ffe3b8] px-2 py-1 font-bold leading-none text-[#8b4a15]">
+              Playing
+            </span>
+          )}
         </div>
         <div className="mk-best truncate text-xs">{subtitle}</div>
         <div className="mt-1 flex h-9 items-end gap-0.5 overflow-hidden">
@@ -364,21 +369,26 @@ const GroupRow: FC<{
           ))}
         </div>
       </div>
-      <div className="flex shrink-0 gap-2">
-        {onEdit && (
-          <button className="mk-pill mk-pill-secondary px-4 py-1 text-sm" onClick={edit} type="button">
-            Edit
-          </button>
-        )}
-        {onDelete && (
-          <button className="mk-pill mk-pill-secondary px-4 py-1 text-sm" onClick={del} type="button">
-            Delete
-          </button>
-        )}
-        <button className="mk-pill mk-pill-primary px-5 py-1 text-sm" disabled={active} onClick={play} type="button">
-          {active ? 'Playing' : 'Play'}
-        </button>
-      </div>
+      {/* The active group is marked by its badge; it needs no Play button. */}
+      {hasActions && (
+        <div className="flex shrink-0 gap-2">
+          {onEdit && (
+            <button className="mk-pill mk-pill-secondary px-4 py-1 text-sm" onClick={edit} type="button">
+              Edit
+            </button>
+          )}
+          {onDelete && (
+            <button className="mk-pill mk-pill-secondary px-4 py-1 text-sm" onClick={del} type="button">
+              Delete
+            </button>
+          )}
+          {!active && (
+            <button className="mk-pill mk-pill-primary px-5 py-1 text-sm" onClick={play} type="button">
+              Play
+            </button>
+          )}
+        </div>
+      )}
     </li>
   );
 });
@@ -520,7 +530,7 @@ const EvolutionEditor: FC<{
     <div className="mt-3 flex justify-center">
       <div className="mk-evo relative select-none" ref={ringRef} style={geometry.ring}>
         <div className="mk-evo-ring absolute inset-0 rounded-full" />
-        <div className="mk-label absolute left-1/2 top-1/2 w-2/5 -translate-x-1/2 -translate-y-1/2 text-center text-xs leading-tight">
+        <div className="mk-caption absolute left-1/2 top-1/2 w-2/5 -translate-x-1/2 -translate-y-1/2 text-center leading-[1.3] text-[#c97a2c]">
           Circle of
           <br />
           Evolution

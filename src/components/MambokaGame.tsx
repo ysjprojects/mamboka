@@ -574,8 +574,9 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
         <div className="mk-bubble h-44 w-44 shrink-0 lg:h-52 lg:w-52 [@media(max-height:620px)]:h-36 [@media(max-height:620px)]:w-36">
           <span className="mk-label text-lg">Score</span>
           <span className="mk-digits text-4xl lg:text-5xl">{score}</span>
-          <span className="mk-best mt-2 text-[10px] uppercase tracking-wider">Best score</span>
-          <span className="mk-best text-base">{best}</span>
+          <span className="mk-best mt-3 rounded-full bg-white/50 px-2.5 py-1 text-[10px] uppercase leading-none tracking-wider">
+            Best {best}
+          </span>
         </div>
         <div className="w-full [@media(max-height:620px)]:hidden">
           <LeaderboardCard entries={board} highlightId={lastEntryId} onOpen={openLeaderboard} score={score} />
@@ -589,40 +590,53 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
         <div className="[@media(max-height:620px)]:hidden">
           <EvolutionRing names={names} size={200} sources={sources} />
         </div>
+        {/* The group in play; opens the Characters picker. */}
         <button
-          className="mk-label max-w-full truncate text-xs hover:underline"
+          aria-label={`Change characters (playing ${group?.title ?? '…'})`}
+          className="mk-chip max-w-full [&>svg]:h-3.5 [&>svg]:w-3.5 [&>svg]:shrink-0"
           onClick={openGroups}
           title="Change characters"
           type="button">
-          {group?.title ?? '…'}
+          <GroupsIcon />
+          <span className="truncate">{group?.title ?? '…'}</span>
         </button>
-        <div className="flex max-w-[11.5rem] flex-wrap justify-center gap-3">
-          <RoundButton label={phase === 'paused' ? 'Resume' : 'Pause'} onClick={togglePause}>
-            {phase === 'paused' ? <PlayIcon /> : <PauseIcon />}
-          </RoundButton>
-          <RoundButton label="Restart" onClick={restart}>
-            <RestartIcon />
-          </RoundButton>
-          <RoundButton label={muted ? 'Unmute' : 'Mute'} onClick={toggleMute}>
-            {muted ? <MutedIcon /> : <SoundIcon />}
-          </RoundButton>
-          <RoundButton label="Characters" onClick={openGroups}>
-            <GroupsIcon />
-          </RoundButton>
-          <RoundButton label="Leaderboard" onClick={openLeaderboard}>
-            <TrophyIcon />
-          </RoundButton>
-          <RoundButton label="Stats" onClick={openStats}>
-            <StatsIcon />
-          </RoundButton>
-          <RoundButton label="How to play" onClick={openHelp}>
-            <span className="text-xl font-bold">?</span>
-          </RoundButton>
+        <div className="flex flex-col items-center gap-3">
+          <div className="flex gap-3">
+            <RoundButton label={phase === 'paused' ? 'Resume' : 'Pause'} onClick={togglePause}>
+              {phase === 'paused' ? <PlayIcon /> : <PauseIcon />}
+            </RoundButton>
+            <RoundButton label="Restart" onClick={restart}>
+              <RestartIcon />
+            </RoundButton>
+            <RoundButton label={muted ? 'Unmute' : 'Mute'} onClick={toggleMute}>
+              {muted ? <MutedIcon /> : <SoundIcon />}
+            </RoundButton>
+          </div>
+          <div className="flex gap-3">
+            <RoundButton label="Leaderboard" onClick={openLeaderboard} size="sm">
+              <TrophyIcon />
+            </RoundButton>
+            <RoundButton label="Stats" onClick={openStats} size="sm">
+              <StatsIcon />
+            </RoundButton>
+            <RoundButton label="How to play" onClick={openHelp} size="sm">
+              <span className="text-lg font-bold leading-none">?</span>
+            </RoundButton>
+          </div>
         </div>
         {/* Landscape phones and tablets have no keys to hint at. */}
-        <p className="mk-label text-center text-xs leading-relaxed [@media(hover:none)]:hidden">
-          ← → aim · space drops
-          <br />P pause · R restart
+        <p className="flex flex-col items-center gap-1.5 rounded-2xl bg-[rgba(255,246,228,0.4)] px-3 py-2 text-[11px] leading-none [@media(hover:none)]:hidden">
+          <span className="flex items-center gap-1">
+            <kbd className="mk-kbd">←</kbd>
+            <kbd className="mk-kbd">→</kbd> aim
+            <span className="mx-0.5 opacity-50">·</span>
+            <kbd className="mk-kbd">Space</kbd> drop
+          </span>
+          <span className="flex items-center gap-1">
+            <kbd className="mk-kbd">P</kbd> pause
+            <span className="mx-0.5 opacity-50">·</span>
+            <kbd className="mk-kbd">R</kbd> restart
+          </span>
         </p>
       </aside>
 
@@ -630,7 +644,7 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
         <Overlay>
           <div className="mk-card mk-pop w-72 overflow-hidden text-center">
             <div className="mk-banner py-2 text-2xl">Paused</div>
-            <div className="flex flex-col gap-3 p-5">
+            <div className="flex flex-col gap-2.5 p-5">
               <button className="mk-pill mk-pill-primary py-2 text-lg" onClick={resume} type="button">
                 Resume
               </button>
@@ -646,6 +660,8 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
               <button className="mk-pill mk-pill-secondary py-2 text-lg" onClick={openHelp} type="button">
                 How to play
               </button>
+              {/* Restart throws the run away; a rule keeps it apart from the harmless entries. */}
+              <hr className="border-[#f1d5a4]" />
               <button className="mk-pill mk-pill-secondary py-2 text-lg" onClick={restart} type="button">
                 Restart
               </button>
@@ -806,8 +822,9 @@ const GameOverCard: FC<{
             <div className="mk-bubble h-36 w-36 shrink-0">
               <span className="mk-label text-base">Score</span>
               <span className="mk-digits text-4xl">{score}</span>
-              <span className="mk-best mt-2 text-[10px] uppercase tracking-wider">Best score</span>
-              <span className="mk-best text-base">{best}</span>
+              <span className="mk-best mt-2.5 rounded-full bg-white/50 px-2.5 py-1 text-[10px] uppercase leading-none tracking-wider">
+                Best {best}
+              </span>
             </div>
             {isBest && <div className="mk-banner rounded-full px-4 py-1 text-sm">\ New best score! /</div>}
             {lastEntryId && (
