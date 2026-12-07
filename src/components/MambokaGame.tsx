@@ -37,6 +37,7 @@ import {DROPPABLE_TIERS, MAMBO_CANCEL_POINTS, TIERS} from '@/game/roster';
 import {type SavedRun, readRun, saveRun} from '@/game/run';
 import {type TierShape, loadShapes} from '@/game/shapes';
 import {type RunStats, runStats} from '@/game/stats';
+import {forgetUnlocked, readUnlocked, saveUnlocked} from '@/game/unlocks';
 
 import {GroupsModal} from './Groups';
 import {
@@ -55,11 +56,14 @@ import {
   TrophyIcon,
 } from './hud';
 import {LeaderboardCard, LeaderboardModal, NameField} from './Leaderboard';
+import {NewCharacterCard} from './NewCharacter';
 import {StatsModal, StatsTiles} from './Stats';
 
 const BEST_KEY = 'mamboka.best';
 /** Keyboard aiming speed, world units per ms. */
 const KEY_SPEED = 0.55;
+/** A tap or key press already on its way when the "New character!" card pops up cannot close it for this long. */
+const UNLOCK_GUARD_MS = 400;
 
 const readBest = (): number => {
   const raw = Number(localStorage.getItem(BEST_KEY));
@@ -74,7 +78,7 @@ interface Active {
   run: RunState | null;
 }
 
-type Modal = 'help' | 'groups' | 'leaderboard' | 'stats' | null;
+type Modal = 'help' | 'groups' | 'leaderboard' | 'stats' | 'restart' | 'unlock' | null;
 
 interface MambokaGameProps {
   /** CSS font-family of the display font (also used for canvas text). */
@@ -115,11 +119,18 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
   const [debug, setDebug] = useState(false);
   /** Stats of the run, taken when the Stats modal opens and at game over. */
   const [stats, setStats] = useState<RunStats | null>(null);
+  /** The character the "New character!" card introduces (shown while `modal` is 'unlock'). */
+  const [newcomer, setNewcomer] = useState({tier: 0, accent: ''});
 
   // The 'over' handler is bound once per engine; it reads the current name and group from refs.
   const playerNameRef = useRef('');
   const activeRef = useRef<Active | null>(null);
   activeRef.current = active;
+
+  // A modal pauses a running game and resumes it on close; a game the player paused stays paused.
+  const modalPausedRef = useRef(false);
+  /** When the "New character!" card popped up (`performance.now()`); UNLOCK_GUARD_MS counts from here. */
+  const unlockAtRef = useRef(-Infinity);
 
   /* ------------------------------------------------------------ character groups */
 
@@ -199,6 +210,17 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
     setNext(engine.next);
     setPhase(engine.phase);
 
+    // The first merge ever to make a character with this group introduces it with a card. What a
+    // run picked up from storage already holds is not new, whatever the record says.
+    let unlocked = readUnlocked(group.id);
+    const unlock = (tier: number): boolean => {
+      if (tier <= unlocked) return false;
+      unlocked = tier;
+      saveUnlocked(group.id, tier);
+      return true;
+    };
+    for (const piece of engine.pieces.values()) unlock(piece.tier);
+
     // iOS throws a backgrounded home-screen app away and starts it afresh on the next launch, so the
     // run is saved whenever the page is hidden and each time a new character appears: a page killed
     // without warning loses one drop at most. A new or finished run removes the saved one.
@@ -233,6 +255,14 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
         if (e.piece) {
           renderer.markSpawn(e.piece.id, now);
           sfx.merge(e.tier);
+          if (unlock(e.tier)) {
+            // "New character!": the game waits behind the card, as it does behind any other modal.
+            engine.pause();
+            modalPausedRef.current = true;
+            unlockAtRef.current = now;
+            setNewcomer({tier: e.tier, accent: colors[e.tier]});
+            setModal('unlock');
+          }
         } else {
           sfx.cancel();
         }
@@ -246,7 +276,10 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
           setBoard(readLeaderboard());
           setLastEntryId(entry.id);
         }
-        window.setTimeout(() => setOverCard(true), 900);
+        // A quick Restart beats the card to it; the card is for a run that is still over.
+        window.setTimeout(() => {
+          if (engine.phase === 'over') setOverCard(true);
+        }, 900);
       }),
     ];
 
@@ -306,6 +339,8 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
     sfxRef.current?.click();
     engine.reset();
     rendererRef.current?.clearEffects();
+    // The confirmation may have paused the run this one replaces.
+    modalPausedRef.current = false;
     setOverCard(false);
     setModal(null);
     setLastEntryId(null);
@@ -328,8 +363,6 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
     setModal(null);
   }, []);
 
-  // A modal pauses a running game and resumes it on close; a game the player paused stays paused.
-  const modalPausedRef = useRef(false);
   const openModal = useCallback((kind: Exclude<Modal, null>) => {
     sfxRef.current?.unlock();
     sfxRef.current?.click();
@@ -347,7 +380,17 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
     openModal('stats');
   }, [openModal]);
 
+  // Restart from the HUD, the pause menu or R: a run under way is only thrown away after a second yes.
+  const askRestart = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (engine.phase === 'over' || engine.drops === 0) restart();
+    else openModal('restart');
+  }, [openModal, restart]);
+
   const closeModal = useCallback(() => {
+    // Closing "New character!" with a tap or key press that was meant for the game would hide it unseen.
+    if (performance.now() - unlockAtRef.current < UNLOCK_GUARD_MS) return;
     sfxRef.current?.click();
     setModal(null);
     if (modalPausedRef.current) engineRef.current?.resume();
@@ -386,6 +429,8 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
   const saveCustomGroup = useCallback(
     async (meta: GroupMeta, images: Blob[]) => {
       await saveGroup(meta, images);
+      // Its characters may have changed, so they are new again.
+      forgetUnlocked(meta.id);
       await refreshGroups();
       // A new group is played right away; edits to the current group reload it.
       const isNew = !customGroups.some(g => g.id === meta.id);
@@ -397,6 +442,7 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
   const removeCustomGroup = useCallback(
     async (id: string) => {
       await deleteGroup(id);
+      forgetUnlocked(id);
       await refreshGroups();
       if (activeRef.current?.group.id === id) selectGroup(DEFAULT_GROUP_ID);
     },
@@ -448,6 +494,9 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
     pointerRef.current = null;
   }, []);
 
+  // A card is up (a modal, the pause menu or the game-over card): the keys that drop belong to it.
+  const cardOpen = modal !== null || phase === 'paused' || (phase === 'over' && overCard);
+
   // Keyboard: arrows aim, space/down drops, P pauses, R restarts, D shows silhouettes.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -467,7 +516,12 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
         case ' ':
         case 'ArrowDown':
         case 'Enter':
-          if (modal) break;
+          if (cardOpen) {
+            // They work the card's focused button, but only as a new press: a key still held from
+            // dropping must not answer a card that has just appeared.
+            if (e.repeat && e.key !== 'ArrowDown') e.preventDefault();
+            break;
+          }
           e.preventDefault();
           sfxRef.current?.unlock();
           engine.drop();
@@ -480,7 +534,10 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
           break;
         case 'r':
         case 'R':
-          if (!modal) restart();
+          // A held key must not answer the question it has just asked; a second press is the yes.
+          if (e.repeat) break;
+          if (modal === 'restart') restart();
+          else if (!modal) askRestart();
           break;
         case 'd':
         case 'D':
@@ -500,7 +557,7 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [closeModal, modal, restart, togglePause]);
+  }, [askRestart, cardOpen, closeModal, modal, restart, togglePause]);
 
   useEffect(() => {
     if (rendererRef.current) rendererRef.current.debug = debug;
@@ -535,7 +592,7 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
         </div>
       )}
       {loadError && (
-        <Overlay>
+        <Overlay label="Could not load characters">
           <div className="mk-card mk-pop w-full max-w-sm overflow-hidden text-center">
             <div className="mk-banner py-2 text-xl">Could not load characters</div>
             <div className="flex flex-col gap-3 p-5 text-sm">
@@ -605,7 +662,7 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
             <RoundButton label={phase === 'paused' ? 'Resume' : 'Pause'} onClick={togglePause}>
               {phase === 'paused' ? <PlayIcon /> : <PauseIcon />}
             </RoundButton>
-            <RoundButton label="Restart" onClick={restart}>
+            <RoundButton label="Restart" onClick={askRestart}>
               <RestartIcon />
             </RoundButton>
             <RoundButton label={muted ? 'Unmute' : 'Mute'} onClick={toggleMute}>
@@ -641,11 +698,11 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
       </aside>
 
       {showPause && (
-        <Overlay>
+        <Overlay label="Paused">
           <div className="mk-card mk-pop w-72 overflow-hidden text-center">
             <div className="mk-banner py-2 text-2xl">Paused</div>
             <div className="flex flex-col gap-2.5 p-5">
-              <button className="mk-pill mk-pill-primary py-2 text-lg" onClick={resume} type="button">
+              <button className="mk-pill mk-pill-primary py-2 text-lg" data-autofocus onClick={resume} type="button">
                 Resume
               </button>
               <button className="mk-pill mk-pill-secondary py-2 text-lg" onClick={openGroups} type="button">
@@ -662,7 +719,7 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
               </button>
               {/* Restart throws the run away; a rule keeps it apart from the harmless entries. */}
               <hr className="border-[#f1d5a4]" />
-              <button className="mk-pill mk-pill-secondary py-2 text-lg" onClick={restart} type="button">
+              <button className="mk-pill mk-pill-secondary py-2 text-lg" onClick={askRestart} type="button">
                 Restart
               </button>
             </div>
@@ -672,6 +729,17 @@ const MambokaGame: FC<MambokaGameProps> = memo(({fontFamily}) => {
       {modal === 'help' && <HelpCard names={names} onClose={closeModal} sources={sources} />}
       {modal === 'leaderboard' && <LeaderboardModal entries={board} highlightId={lastEntryId} onClose={closeModal} />}
       {modal === 'stats' && stats && <StatsModal onClose={closeModal} stats={stats} />}
+      {modal === 'restart' && <RestartCard onCancel={closeModal} onRestart={restart} score={score} />}
+      {modal === 'unlock' && (
+        <NewCharacterCard
+          accent={newcomer.accent}
+          count={sources.length}
+          name={names[newcomer.tier] ?? ''}
+          onClose={closeModal}
+          src={sources[newcomer.tier] ?? ''}
+          tier={newcomer.tier}
+        />
+      )}
       {modal === 'groups' && (
         <GroupsModal
           activeId={group?.id ?? DEFAULT_GROUP_ID}
@@ -724,7 +792,7 @@ const HelpCard: FC<{sources: readonly string[]; names: readonly string[]; onClos
     const last = names[names.length - 1] ?? 'Mambo';
     const standalone = useMemo(isStandalone, []);
     return (
-      <Overlay>
+      <Overlay label="How to play" onClose={onClose}>
         <div className="mk-card mk-pop flex max-h-full w-full max-w-2xl flex-col overflow-hidden">
           <div className="mk-banner py-2 text-center text-2xl">How to play</div>
           <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5 text-sm leading-relaxed md:text-base">
@@ -769,7 +837,11 @@ const HelpCard: FC<{sources: readonly string[]; names: readonly string[]; onClos
             <p className="mk-best text-xs">A parody of Suika Game (Aladdin X). {last} is the watermelon.</p>
           </div>
           <div className="flex justify-center border-t border-[#f1d5a4] p-3">
-            <button className="mk-pill mk-pill-primary px-10 py-2 text-lg" onClick={onClose} type="button">
+            <button
+              className="mk-pill mk-pill-primary px-10 py-2 text-lg"
+              data-autofocus
+              onClick={onClose}
+              type="button">
               Back
             </button>
           </div>
@@ -779,6 +851,35 @@ const HelpCard: FC<{sources: readonly string[]; names: readonly string[]; onClos
   },
 );
 HelpCard.displayName = 'HelpCard';
+
+/** Asked before a run under way is thrown away. The safe answer has the focus, so a stray Space keeps the run. */
+const RestartCard: FC<{score: number; onCancel: () => void; onRestart: () => void}> = memo(
+  ({score, onCancel, onRestart}) => (
+    <Overlay label="Restart?" onClose={onCancel}>
+      <div className="mk-card mk-pop w-72 overflow-hidden text-center">
+        <div className="mk-banner py-2 text-2xl">Restart?</div>
+        <div className="flex flex-col gap-2.5 p-5">
+          <p className="text-sm leading-relaxed">
+            This run and its score of <b>{score}</b> will be thrown away.
+          </p>
+          <button className="mk-pill mk-pill-primary py-2 text-lg" data-autofocus onClick={onCancel} type="button">
+            Keep this run
+          </button>
+          <button className="mk-pill mk-pill-secondary py-2 text-lg" onClick={onRestart} type="button">
+            Restart
+          </button>
+          {/* Like the key hints of the landscape HUD: nothing to hint at without keys. */}
+          <p className="mk-best text-[11px] leading-none [@media(hover:none)]:hidden">
+            <kbd className="mk-kbd">R</kbd> again restarts
+            <span className="mx-1 opacity-50">·</span>
+            <kbd className="mk-kbd">Esc</kbd> keeps the run
+          </p>
+        </div>
+      </div>
+    </Overlay>
+  ),
+);
+RestartCard.displayName = 'RestartCard';
 
 const GameOverCard: FC<{
   score: number;
@@ -815,7 +916,7 @@ const GameOverCard: FC<{
     const rank = lastEntryId ? board.findIndex(e => e.id === lastEntryId) + 1 : 0;
     const isBest = score > 0 && score >= best;
     return (
-      <Overlay>
+      <Overlay label="Game over">
         <div className="mk-card mk-pop flex max-h-full w-full max-w-md flex-col overflow-hidden">
           <div className="mk-banner py-2 text-center text-3xl">Game over</div>
           <div className="flex min-h-0 flex-1 flex-col items-center gap-3 overflow-y-auto p-4 sm:p-5">

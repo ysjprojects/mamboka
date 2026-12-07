@@ -89,7 +89,7 @@ NameField.displayName = 'NameField';
 
 export const LeaderboardModal: FC<{entries: ScoreEntry[]; highlightId: string | null; onClose: () => void}> = memo(
   ({entries, highlightId, onClose}) => (
-    <Overlay>
+    <Overlay label="Leaderboard" onClose={onClose}>
       <div className="mk-card mk-pop flex max-h-full w-full max-w-lg flex-col overflow-hidden">
         <div className="mk-banner py-2 text-center text-2xl">Leaderboard</div>
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
@@ -97,7 +97,11 @@ export const LeaderboardModal: FC<{entries: ScoreEntry[]; highlightId: string | 
         </div>
         <div className="flex items-center justify-between gap-3 border-t border-[#f1d5a4] p-3">
           <span className="mk-best text-xs">Scores are kept on this device.</span>
-          <button className="mk-pill mk-pill-primary px-8 py-1.5 text-base" onClick={onClose} type="button">
+          <button
+            className="mk-pill mk-pill-primary px-8 py-1.5 text-base"
+            data-autofocus
+            onClick={onClose}
+            type="button">
             Back
           </button>
         </div>

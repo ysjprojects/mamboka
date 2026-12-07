@@ -27,6 +27,9 @@ const COLORS = {
   warn: 'rgba(230, 70, 60, 0.9)',
   scoreFill: '#f5a623',
   scoreStroke: '#8b4a15',
+  nearRim: 'rgba(240, 150, 40, 0.8)',
+  hintFill: '#fff6e3',
+  hintStroke: '#c97a2c',
 };
 
 // Faux-3D: the back rim sits higher and slightly narrower than the front rim.
@@ -62,6 +65,12 @@ interface Popup {
 
 const POP_IN_MS = 240;
 const PARTICLE_GRAVITY = 900; // world units / s²
+// A landed character whose top is within this distance below the rim switches on the dashed rim line.
+const RIM_NEAR = 70;
+const RIM_DASH = [16, 12];
+const HINT_X = BOX_LEFT + BOX_W / 2;
+const HINT_Y = BOX_TOP + BOX_H / 2;
+const HINT_LINE = 40;
 
 export class Renderer {
   debug = false;
@@ -78,6 +87,10 @@ export class Renderer {
   private readonly popups: Popup[] = [];
   /** Wall-clock time at which a merge-spawned piece appeared, for the pop-in scale. */
   private readonly popIn = new Map<number, number>();
+  private readonly hintFont: string;
+  private readonly hintTop: string;
+  private readonly hintBottom: string;
+  private readonly reducedMotion: MediaQueryList;
 
   /** `colors[tier]` is the burst colour for a tier (roster accents for the built-in set, sprite tints for uploads). */
   constructor(
@@ -90,6 +103,11 @@ export class Renderer {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('2D canvas unavailable');
     this.ctx = ctx;
+    this.hintFont = `700 30px ${fontFamily}`;
+    const touch = window.matchMedia('(hover: none)').matches;
+    this.hintTop = touch ? 'Drag to aim' : 'Move to aim';
+    this.hintBottom = touch ? 'Release to drop' : 'Click to drop';
+    this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   }
 
   /**
@@ -167,6 +185,7 @@ export class Renderer {
 
     this.drawBoxBack();
     this.drawGuide();
+    this.drawHint(now);
     this.drawPieces(now);
     this.drawEffects(now, dtMs);
     this.drawBoxFront(now);
@@ -300,7 +319,47 @@ export class Renderer {
       ctx.lineTo(BOX_RIGHT + WALL, BOX_TOP);
       ctx.stroke();
       ctx.restore();
+    } else if (this.nearRim()) {
+      // Calmer, earlier cue: the pile is close under the rim but nothing is over it yet.
+      ctx.save();
+      ctx.strokeStyle = COLORS.nearRim;
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.setLineDash(RIM_DASH);
+      ctx.beginPath();
+      ctx.moveTo(BOX_LEFT - WALL, BOX_TOP);
+      ctx.lineTo(BOX_RIGHT + WALL, BOX_TOP);
+      ctx.stroke();
+      ctx.restore();
     }
+  }
+
+  private nearRim(): boolean {
+    if (this.engine.phase === 'over') return false;
+    for (const piece of this.engine.pieces.values()) {
+      if (piece.touched && !piece.dead && piece.body.bounds.min.y < BOX_TOP + RIM_NEAR) return true;
+    }
+    return false;
+  }
+
+  /** How to play, shown in the empty box until the first character of a new run is released. */
+  private drawHint(now: number): void {
+    if (this.engine.phase !== 'ready' || this.engine.drops !== 0) return;
+    const {ctx} = this;
+    ctx.save();
+    ctx.globalAlpha = this.reducedMotion.matches ? 0.9 : 0.72 + 0.22 * Math.sin(now / 520);
+    ctx.font = this.hintFont;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = COLORS.hintStroke;
+    ctx.fillStyle = COLORS.hintFill;
+    ctx.strokeText(this.hintTop, HINT_X, HINT_Y - HINT_LINE / 2);
+    ctx.fillText(this.hintTop, HINT_X, HINT_Y - HINT_LINE / 2);
+    ctx.strokeText(this.hintBottom, HINT_X, HINT_Y + HINT_LINE / 2);
+    ctx.fillText(this.hintBottom, HINT_X, HINT_Y + HINT_LINE / 2);
+    ctx.restore();
   }
 
   private drawGuide(): void {

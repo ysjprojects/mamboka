@@ -1,7 +1,9 @@
 // WebAudio sound set: a tiny synth for the Suika-style drop / pop / game_over cues (pitch of the
 // merge "pop" falls with tier, like the per-size pops in clones) plus per-tier voice clips that
-// play when a merge creates that tier. Everything goes through one AudioContext so mute and the
-// mobile gesture unlock apply uniformly.
+// play when a merge creates that tier. One clip plays at a time and later tiers outrank earlier
+// ones: a merge cuts the clip of its own or an earlier tier, and stays voiceless under a later
+// one. Everything goes through one AudioContext so mute and the mobile gesture unlock apply
+// uniformly.
 import silence from '@/images/silence.mp3';
 
 const STORAGE_KEY = 'mamboka.muted';
@@ -20,8 +22,10 @@ export class Sfx {
   /** Clip bytes, fetched immediately (no gesture needed) and decoded once the context exists. */
   private readonly voiceBytes = new Map<number, Promise<ArrayBuffer>>();
   private readonly voices = new Map<number, AudioBuffer>();
-  /** The one voice clip playing right now; any new voice cuts it off rather than overlapping. */
+  /** The one voice clip playing right now; clips never overlap, see `voice()` for who gives way. */
   private playing: AudioBufferSourceNode | null = null;
+  /** Tier of `playing`, -1 while nothing plays. */
+  private playingTier = -1;
   private resumeRequestedAt = -Infinity;
   /**
    * iOS plays WebAudio in the "ambient" audio session, which the ringer switch silences. A playing
@@ -72,10 +76,11 @@ export class Sfx {
     if (muted) this.stopVoices();
   }
 
-  /** Cuts the voice clip still playing, if any (the long ones outlast a merge). */
+  /** Cuts the voice clip still playing, if any and whatever its tier (the long ones outlast a merge). */
   stopVoices(): void {
     this.playing?.stop();
     this.playing = null;
+    this.playingTier = -1;
   }
 
   drop(): void {
@@ -93,7 +98,10 @@ export class Sfx {
     this.noise(ctx, t, 0.05 + tier * 0.004, 0.05);
   }
 
-  /** A merge created `tier`: the size-scaled pop, plus the tier's voice clip when it has one. */
+  /**
+   * A merge created `tier`: the size-scaled pop, plus the tier's voice clip when it has one and no
+   * later tier's clip is still playing.
+   */
   merge(tier: number): void {
     const ctx = this.ready();
     if (!ctx) return;
@@ -103,7 +111,7 @@ export class Sfx {
     this.tone(ctx, 'square', base * 0.5, base * 0.45, t + 0.02, 0.03, 0.08);
     if (tier >= 5) this.noise(ctx, t, 0.08, 0.05 + tier * 0.008);
     const voice = this.voices.get(tier);
-    if (voice) this.voice(ctx, voice, t);
+    if (voice) this.voice(ctx, tier, voice, t);
   }
 
   /** Two Mambos cancelling out: a bright ascending sparkle. */
@@ -156,7 +164,12 @@ export class Sfx {
     }
   }
 
-  private voice(ctx: AudioContext, buffer: AudioBuffer, at: number): void {
+  /**
+   * Later tiers outrank earlier ones: the clip is skipped (not queued) while a later tier's clip
+   * plays, so a short early line never cuts a long late one; otherwise it cuts the playing clip.
+   */
+  private voice(ctx: AudioContext, tier: number, buffer: AudioBuffer, at: number): void {
+    if (this.playingTier > tier) return;
     this.stopVoices();
     const src = ctx.createBufferSource();
     src.buffer = buffer;
@@ -164,9 +177,12 @@ export class Sfx {
     amp.gain.value = VOICE_GAIN;
     src.connect(amp).connect(ctx.destination);
     src.onended = () => {
-      if (this.playing === src) this.playing = null;
+      if (this.playing !== src) return;
+      this.playing = null;
+      this.playingTier = -1;
     };
     this.playing = src;
+    this.playingTier = tier;
     src.start(at);
   }
 

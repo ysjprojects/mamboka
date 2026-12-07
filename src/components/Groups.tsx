@@ -207,17 +207,17 @@ export const GroupsModal: FC<GroupsModalProps> = memo(
     );
 
     const ready = draft !== null && draft.title.trim().length > 0 && draft.slots.every(s => s !== null);
+    const heading = draft ? (draft.id ? 'Edit group' : 'New group') : 'Characters';
 
     return (
-      <Overlay>
+      // The editor holds unsaved uploads: only the idle list closes on a backdrop tap.
+      <Overlay label={heading} onClose={draft === null && !busy ? onClose : undefined}>
         <div
           className={classNames(
             'mk-card mk-pop flex max-h-full w-full flex-col overflow-hidden',
             draft ? 'max-w-4xl' : 'max-w-2xl',
           )}>
-          <div className="mk-banner py-2 text-center text-2xl">
-            {draft ? (draft.id ? 'Edit group' : 'New group') : 'Characters'}
-          </div>
+          <div className="mk-banner py-2 text-center text-2xl">{heading}</div>
 
           {draft === null ? (
             <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
@@ -296,7 +296,11 @@ export const GroupsModal: FC<GroupsModalProps> = memo(
                   <GroupsIcon />
                   New group
                 </button>
-                <button className="mk-pill mk-pill-primary px-8 py-1.5 text-base" onClick={onClose} type="button">
+                <button
+                  className="mk-pill mk-pill-primary px-8 py-1.5 text-base"
+                  data-autofocus
+                  onClick={onClose}
+                  type="button">
                   Back
                 </button>
               </>

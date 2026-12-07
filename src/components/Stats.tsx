@@ -137,7 +137,7 @@ export const MergeChart: FC<{stats: RunStats}> = memo(({stats}) => {
 MergeChart.displayName = 'MergeChart';
 
 export const StatsModal: FC<{stats: RunStats; onClose: () => void}> = memo(({stats, onClose}) => (
-  <Overlay>
+  <Overlay label="Run stats" onClose={onClose}>
     <div className="mk-card mk-pop flex max-h-full w-full max-w-lg flex-col overflow-hidden">
       <div className="mk-banner py-2 text-center text-2xl">Run stats</div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
@@ -172,7 +172,11 @@ export const StatsModal: FC<{stats: RunStats; onClose: () => void}> = memo(({sta
         </p>
       </div>
       <div className="flex justify-end border-t border-[#f1d5a4] p-3">
-        <button className="mk-pill mk-pill-primary px-8 py-1.5 text-base" onClick={onClose} type="button">
+        <button
+          className="mk-pill mk-pill-primary px-8 py-1.5 text-base"
+          data-autofocus
+          onClick={onClose}
+          type="button">
           Back
         </button>
       </div>

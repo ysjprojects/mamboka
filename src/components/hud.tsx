@@ -1,5 +1,15 @@
 import classNames from 'classnames';
-import {type FC, type ReactNode, memo, useMemo} from 'react';
+import {
+  type FC,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+} from 'react';
 
 export const BUBBLE_SIZES = {
   sm: 'h-16 w-16 shrink-0',
@@ -59,11 +69,100 @@ export const RoundButton: FC<{
 ));
 RoundButton.displayName = 'RoundButton';
 
-export const Overlay: FC<{children: ReactNode}> = memo(({children}) => (
-  <div className="mk-overlay absolute inset-0 z-30 flex items-center justify-center bg-[rgba(70,40,10,0.35)] backdrop-blur-[1.5px]">
-    {children}
-  </div>
-));
+const FOCUSABLE =
+  'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]';
+
+/**
+ * Modal backdrop for every card. Takes focus while mounted (the `[data-autofocus]` element, else the dialog
+ * itself), keeps Tab inside, and hands focus back on the way out. `onClose` makes a tap on the backdrop dismiss it.
+ */
+export const Overlay: FC<{children: ReactNode; label?: string; onClose?: () => void}> = memo(
+  ({children, label, onClose}) => {
+    const rootRef = useRef<HTMLDivElement>(null);
+    // Whether the press in progress began on the backdrop itself, and has not left it since.
+    const pressRef = useRef(false);
+
+    useEffect(() => {
+      const root = rootRef.current;
+      if (!root) return;
+      const previous = document.activeElement;
+      // Never an arbitrary first control: a text input would open the phone keyboard.
+      (root.querySelector<HTMLElement>('[data-autofocus]') ?? root).focus({preventScroll: true});
+
+      // On the document, so Tab is also caught after focus fell back to <body> (its control unmounted).
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key !== 'Tab' || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+        // Two can be up at once (the group picker over "Could not load characters"); the later one in
+        // the document is the one on top, and it alone keeps the focus.
+        const overlays = document.querySelectorAll('.mk-overlay');
+        if (overlays[overlays.length - 1] !== root) return;
+        e.preventDefault();
+        // What Tab can land on, in document order.
+        const stops = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+          el => el.tabIndex >= 0 && el.getClientRects().length > 0,
+        );
+        if (stops.length === 0) {
+          root.focus();
+          return;
+        }
+        const active = document.activeElement;
+        const last = stops.length - 1;
+        let target: HTMLElement;
+        if (!active || active === root || !root.contains(active)) {
+          target = stops[e.shiftKey ? last : 0];
+        } else {
+          const at = stops.indexOf(active as HTMLElement);
+          if (at >= 0) {
+            target = stops[e.shiftKey ? (at === 0 ? last : at - 1) : at === last ? 0 : at + 1];
+          } else {
+            // Focus sits on something Tab skips (tabindex="-1"): continue from its place in the document.
+            const after = stops.findIndex(
+              el => (active.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+            );
+            target = e.shiftKey ? stops[after <= 0 ? last : after - 1] : stops[after < 0 ? 0 : after];
+          }
+        }
+        target.focus();
+      };
+      document.addEventListener('keydown', onKeyDown);
+      return () => {
+        document.removeEventListener('keydown', onKeyDown);
+        if (previous instanceof HTMLElement && previous.isConnected) previous.focus({preventScroll: true});
+      };
+    }, []);
+
+    const onPointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+      pressRef.current = e.target === e.currentTarget;
+    }, []);
+    // A press dragged from the backdrop onto the card still clicks on the backdrop (the common ancestor).
+    const onPointerUp = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.target !== e.currentTarget) pressRef.current = false;
+    }, []);
+    const onClick = useCallback(
+      (e: ReactMouseEvent<HTMLDivElement>) => {
+        const onBackdrop = pressRef.current && e.target === e.currentTarget;
+        pressRef.current = false;
+        if (onBackdrop) onClose?.();
+      },
+      [onClose],
+    );
+
+    return (
+      <div
+        aria-label={label}
+        aria-modal="true"
+        className="mk-overlay absolute inset-0 z-30 flex items-center justify-center bg-[rgba(70,40,10,0.35)] !outline-none backdrop-blur-[1.5px]"
+        onClick={onClick}
+        onPointerDown={onPointerDown}
+        onPointerUp={onPointerUp}
+        ref={rootRef}
+        role="dialog"
+        tabIndex={-1}>
+        {children}
+      </div>
+    );
+  },
+);
 Overlay.displayName = 'Overlay';
 
 /** The "Circle of Evolution": all tiers around a ring, smallest at the top, growing clockwise. */
